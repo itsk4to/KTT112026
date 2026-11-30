@@ -66,6 +66,9 @@ class Settings:
     sync_commands_on_start: bool = True
     database_path: str = "data/ktt112026.db"
     admin_ids: tuple[int, ...] = ()
+    ai_api_key: str = ""
+    ai_base_url: str = "https://api.groq.com/openai/v1"
+    ai_model: str = "llama-3.3-70b-versatile"
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
@@ -86,4 +89,7 @@ class Settings:
             sync_commands_on_start=_bool(source, "KTT_SYNC_COMMANDS_ON_START", True),
             database_path=_resolve_database_path(source),
             admin_ids=_parse_id_list(source.get("KTT_ADMIN_IDS", "")),
+            ai_api_key=source.get("AI_API_KEY", "").strip(),
+            ai_base_url=source.get("AI_BASE_URL", "https://api.groq.com/openai/v1").strip() or "https://api.groq.com/openai/v1",
+            ai_model=source.get("AI_MODEL", "llama-3.3-70b-versatile").strip() or "llama-3.3-70b-versatile",
         )

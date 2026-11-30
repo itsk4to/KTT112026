@@ -12,6 +12,9 @@ src/ktt112026.egg-info/dependency_links.txt
 src/ktt112026.egg-info/entry_points.txt
 src/ktt112026.egg-info/requires.txt
 src/ktt112026.egg-info/top_level.txt
+src/ktt112026/ai/__init__.py
+src/ktt112026/ai/chat.py
+src/ktt112026/ai/commands.py
 src/ktt112026/db/__init__.py
 src/ktt112026/db/connection.py
 src/ktt112026/db/schema.py

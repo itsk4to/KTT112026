@@ -42,6 +42,8 @@ from ktt112026.game.services.combat.tower_service import TowerService
 from ktt112026.voice.commands import VoiceCommands
 from ktt112026.voice.music.manager import MusicManager
 from ktt112026.voice.presence import VoicePresenceService
+from ktt112026.ai.chat import AIChatService
+from ktt112026.ai.commands import setup_ai
 from ktt112026.shop_delta import setup as setup_shop_delta
 
 logger = logging.getLogger("ktt.bot")
@@ -91,6 +93,11 @@ class KTTBot(commands.Bot):
         self.pvp = PvpService(repo, self.stats, self.combat)
         self.bet = BetService(repo)
         self.taixiu = TaiXiuService(repo)
+        self.ai = AIChatService(
+            api_key=settings.ai_api_key,
+            base_url=settings.ai_base_url,
+            model=settings.ai_model,
+        )
         self.leaders = LeaderService(repo)
         self.missions = MissionService(repo)
         self.sect_tower = SectTowerService(repo, self.stats, self.combat)
@@ -156,6 +163,7 @@ class KTTBot(commands.Bot):
             self.sect_tower,
         )
         await setup_shop_delta(self)
+        await setup_ai(self, self.ai)
         if self.settings.sync_commands_on_start and not self._commands_synced:
             try:
                 await self.tree.sync()
