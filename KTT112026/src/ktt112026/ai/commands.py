@@ -41,23 +41,6 @@ class AICommands(commands.Cog):
         await message.reply(reply, mention_author=False)
 
 
-    @commands.command(name="tinhcach", aliases=("tc", "persona"))
-    async def tinhcach(self, ctx: commands.Context, key: str | None = None) -> None:
-        """Đổi tính cách AI. `.tinhcach` xem danh sách · `.tinhcach dao` chọn."""
-        if not key:
-            current = self.ai.get_persona(str(ctx.author.id))
-            names = ", ".join(self.ai.list_personas())
-            await ctx.reply(
-                f"Tính cách hiện tại: **{current}**\n"
-                f"Có sẵn: `{names}`\n"
-                f"Đổi: `.tinhcach <tên>`",
-                mention_author=False,
-            )
-            return
-        if self.ai.set_persona(str(ctx.author.id), key):
-            await ctx.reply(f"Đã đổi tính cách thành **{key.lower()}**.", mention_author=False)
-        else:
-            await ctx.reply("Không có tính cách đó. Gõ `.tinhcach` để xem.", mention_author=False)
 
     @commands.command(name="ai", aliases=("chat", "hoi", "ask"))
     async def ai_chat(self, ctx: commands.Context, *, message: str | None = None) -> None:

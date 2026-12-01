@@ -1,4 +1,4 @@
-"""Discord slash commands and the legacy .tts prefix command."""
+"""Discord slash commands for voice and music."""
 from __future__ import annotations
 
 import logging
@@ -9,10 +9,8 @@ from discord.ext import commands
 
 from ktt112026.config import Settings
 from ktt112026.voice.music.manager import MusicManager
-from ktt112026.voice.music.models import TTSClip, Track
+from ktt112026.voice.music.models import Track
 from ktt112026.voice.music.resolver import resolve_track
-from ktt112026.voice.tts.service import enqueue_speech
-from ktt112026.voice.tts.voices import DEFAULT_VOICE, VOICE_LABELS
 
 logger = logging.getLogger(__name__)
 
@@ -25,9 +23,7 @@ def _duration(seconds: int | None) -> str:
     return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
 
 
-def _item_title(item: Track | TTSClip) -> str:
-    if isinstance(item, TTSClip):
-        return f"🔊 {item.title}"
+def _item_title(item: Track) -> str:
     return f"🎵 [{item.title}]({item.webpage_url}) `{_duration(item.duration)}`"
 
 
@@ -117,7 +113,7 @@ class VoiceCommands(commands.Cog):
         else:
             await interaction.response.send_message(f"Đã bỏ qua **{skipped.title}**.")
 
-    @app_commands.command(name="pause", description="Tạm dừng phát nhạc/TTS")
+    @app_commands.command(name="pause", description="Tạm dừng phát nhạc")
     async def pause(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None:
             await interaction.response.send_message("Chỉ dùng trong máy chủ Discord.", ephemeral=True)
@@ -125,7 +121,7 @@ class VoiceCommands(commands.Cog):
         paused = await self.music.player(interaction.guild.id).pause()
         await interaction.response.send_message("Đã tạm dừng." if paused else "Hiện không có âm thanh đang phát.", ephemeral=True)
 
-    @app_commands.command(name="resume", description="Tiếp tục phát nhạc/TTS")
+    @app_commands.command(name="resume", description="Tiếp tục phát nhạc")
     async def resume(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None:
             await interaction.response.send_message("Chỉ dùng trong máy chủ Discord.", ephemeral=True)
@@ -141,7 +137,7 @@ class VoiceCommands(commands.Cog):
         await self.music.player(interaction.guild.id).stop()
         await interaction.response.send_message("Đã dừng và xóa hàng chờ.", ephemeral=True)
 
-    @app_commands.command(name="queue", description="Xem hàng chờ nhạc và TTS")
+    @app_commands.command(name="queue", description="Xem hàng chờ nhạc")
     async def queue(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None:
             await interaction.response.send_message("Chỉ dùng trong máy chủ Discord.", ephemeral=True)
@@ -157,59 +153,7 @@ class VoiceCommands(commands.Cog):
                 lines.append(f"… còn {len(player.queue) - 15} mục")
         await interaction.response.send_message("\n".join(lines) if lines else "Hàng chờ đang trống.", ephemeral=True)
 
-    @app_commands.command(name="tts", description="Đọc văn bản tiếng Việt trong kênh thoại")
-    @app_commands.describe(text="Nội dung cần đọc", voice="Giọng tiếng Việt")
-    @app_commands.choices(voice=[
-        app_commands.Choice(name=label, value=voice_id)
-        for voice_id, label in VOICE_LABELS.items()
-    ])
-    async def tts(
-        self,
-        interaction: discord.Interaction,
-        text: str,
-        voice: str = DEFAULT_VOICE,
-    ) -> None:
-        channel = await self._voice_channel(interaction)
-        if channel is None:
-            return
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        try:
-            player = self.music.player(interaction.guild.id)
-            await player.connect(channel)
-            position, started = await enqueue_speech(
-                player, text, interaction.user.id,
-                voice_name=voice,
-                max_chars=self.settings.max_tts_chars,
-            )
-        except Exception as exc:
-            logger.exception("/tts failed")
-            await interaction.followup.send(f"Không đọc được văn bản: {exc}", ephemeral=True)
-            return
-        await interaction.followup.send(
-            "TTS bắt đầu phát." if started else f"TTS đã xếp hàng ở vị trí #{position}.",
-            ephemeral=True,
-        )
 
-    @commands.command(name="tts")
-    async def tts_prefix(self, ctx: commands.Context, *, text: str) -> None:
-        """Compatibility command retained from 102026: .tts <text>."""
-        channel = await self._prefix_voice_channel(ctx)
-        if channel is None:
-            return
-        try:
-            player = self.music.player(ctx.guild.id)
-            await player.connect(channel)
-            position, started = await enqueue_speech(
-                player, text, ctx.author.id, max_chars=self.settings.max_tts_chars
-            )
-        except Exception as exc:
-            logger.exception(".tts failed")
-            await ctx.reply(f"Không đọc được văn bản: {exc}", mention_author=False)
-            return
-        await ctx.reply(
-            "TTS bắt đầu phát." if started else f"TTS đã xếp hàng ở vị trí #{position}.",
-            mention_author=False,
-        )
 
     @app_commands.command(name="voice-status", description="Xem trạng thái kết nối voice của bot")
     async def voice_status(self, interaction: discord.Interaction) -> None:
@@ -231,7 +175,7 @@ class VoiceCommands(commands.Cog):
                 message += "Đang chờ nội dung."
         await interaction.response.send_message(message, ephemeral=True)
 
-    @app_commands.command(name="help", description="Xem hướng dẫn lệnh Voice, Music và TTS")
+    @app_commands.command(name="help", description="Xem hướng dẫn lệnh Voice và Music")
     async def help(self, interaction: discord.Interaction) -> None:
         help_text = (
             "**Voice**\n"
@@ -239,10 +183,8 @@ class VoiceCommands(commands.Cog):
             "**Music**\n"
             "`/play <link/tên>` phát nhạc · `/queue` xem hàng chờ · `/skip` bỏ qua\n"
             "`/pause` tạm dừng · `/resume` tiếp tục · `/stop` dừng và xóa hàng chờ\n\n"
-            "**TTS**\n"
-            "`/tts <văn bản>` hoặc `.tts <văn bản>` để đọc tiếng Việt\n\n"
             "**System**\n"
-            "`/ping` kiểm tra độ trễ · `/health` kiểm tra FFmpeg/yt-dlp/Edge TTS"
+            "`/ping` kiểm tra độ trễ · `/health` kiểm tra FFmpeg/yt-dlp"
         )
         await interaction.response.send_message(help_text, ephemeral=True)
 
@@ -265,13 +207,8 @@ class VoiceCommands(commands.Cog):
             ytdlp_status = "OK"
         except ImportError:
             ytdlp_status = "Thiếu yt-dlp"
-        try:
-            import edge_tts  # noqa: F401
-            tts_status = "OK"
-        except ImportError:
-            tts_status = "Thiếu edge-tts"
         await interaction.response.send_message(
-            f"FFmpeg: {ffmpeg_status}\nyt-dlp: {ytdlp_status}\nEdge TTS: {tts_status}",
+            f"FFmpeg: {ffmpeg_status}\nyt-dlp: {ytdlp_status}",
             ephemeral=True,
         )
 

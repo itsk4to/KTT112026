@@ -39,21 +39,22 @@ def make_audio_source(item: QueueItem, executable: str) -> Any:
                 item.file_path, executable=executable, options=PCM_OPTIONS
             )
 
+    # Prefer PCM — more reliable when Opus/libopus is missing on the host.
     try:
+        return discord.FFmpegPCMAudio(
+            item.stream_url,
+            executable=executable,
+            before_options=STREAM_BEFORE_OPTIONS,
+            options=PCM_OPTIONS,
+        )
+    except Exception as pcm_error:
+        logger.warning("PCM source failed; trying Opus: %s", pcm_error)
         return discord.FFmpegOpusAudio(
             item.stream_url,
             executable=executable,
             before_options=STREAM_BEFORE_OPTIONS,
             options=STREAM_OPTIONS,
             bitrate=128,
-        )
-    except Exception as opus_error:
-        logger.warning("Opus source failed; falling back to PCM: %s", opus_error)
-        return discord.FFmpegPCMAudio(
-            item.stream_url,
-            executable=executable,
-            before_options=STREAM_BEFORE_OPTIONS,
-            options=PCM_OPTIONS,
         )
 
 

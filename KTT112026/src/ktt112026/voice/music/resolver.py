@@ -14,9 +14,12 @@ YTDL_OPTIONS: dict[str, Any] = {
     "default_search": "ytsearch",
     "noplaylist": True,
     "extract_flat": False,
-    "socket_timeout": 15,
-    "retries": 2,
-    "extractor_retries": 2,
+    "socket_timeout": 20,
+    "retries": 3,
+    "extractor_retries": 3,
+    "http_headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+    },
 }
 
 
