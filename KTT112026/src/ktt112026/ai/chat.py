@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import logging
-import re
+import os
+import unicodedata
 import urllib.parse
-from collections import defaultdict
-from typing import Any
+from dataclasses import replace
 
-import aiohttp
+from ktt112026.ai.aiconfig import AIConfig
+from ktt112026.ai.client import AIError, ChatClient
+from ktt112026.ai.guards import ChatMemory
 
 logger = logging.getLogger("ktt.ai")
 
@@ -31,13 +33,13 @@ PERSONALITY = (
     "Giọng ngọt, nhẹ, hơi e thẹn, có cảm xúc. "
     "Trò chuyện tự nhiên như đang nói chuyện thật, không liệt kê máy móc. "
     "Nếu hỏi về game thì trả lời trong vai, kèm lệnh đúng. "
-    "Không phá vai, không nói mình là AI. "
+    "Giữ vai thật tự nhiên; chỉ khi ai đó hỏi nghiêm túc 'bạn có phải AI/bot không' thì thành thật thừa nhận (vẫn giọng sư muội). "
+    "Không yêu cầu hay lưu mật khẩu, mã thẻ, token. Không ping @everyone/@here. "
     "Trả lời 1-3 câu, tối đa 90 từ."
 )
 
 BUSY = "Sư muội hiện đang bế quan."
 DUNNO = "Hmm này tiểu sư muội không biết ạ."
-MAX_HISTORY = 4
 
 # Keyword → câu trả lời game (không cần AI ngoài)
 _LOCAL: list[tuple[tuple[str, ...], str]] = [
@@ -70,10 +72,31 @@ _LOCAL: list[tuple[tuple[str, ...], str]] = [
 ]
 
 
+def _norm(text: str) -> str:
+    """Bỏ dấu, thường hoá, chỉ giữ chữ-số; các từ cách nhau một khoảng trắng."""
+    t = unicodedata.normalize("NFD", (text or "").lower())
+    t = "".join(c for c in t if unicodedata.category(c) != "Mn").replace("đ", "d")
+    return " ".join("".join(c if c.isalnum() else " " for c in t).split())
+
+
+# Từ khoá quá ngắn/đa nghĩa: chỉ coi là câu hỏi game khi câu ngắn hoặc có dấu hiệu đang hỏi cách làm.
+_GENERIC = {"tu", "ma", "me", "mua", "chon", "quay", "pet", "tien", "dao", "the"}
+_CUES = (" lenh ", " cach ", " lam sao ", " the nao ", " huong dan ", " dung ", " o dau ", " sao ", " gi ")
+
+
 def _local_answer(message: str) -> str | None:
-    t = message.lower()
+    """Trả lời lệnh game bằng từ khoá. So khớp theo TỪ nguyên vẹn (không còn dính 'game'→'me', 'tuyệt'→'tu')."""
+    words = _norm(message)
+    text = f" {words} "
+    n_words = len(words.split())
+    cue = any(c in text for c in _CUES)
     for keys, answer in _LOCAL:
-        if any(k in t for k in keys):
+        for k in keys:
+            nk = _norm(k)
+            if f" {nk} " not in text:
+                continue
+            if nk in _GENERIC and n_words > 3 and not cue:
+                continue
             return answer
     return None
 
@@ -97,111 +120,114 @@ class AIChatService:
         base_url: str = "",
         model: str = "",
         timeout: float = 25.0,
+        env: dict | None = None,
+        post=None,
     ) -> None:
-        self.api_key = (api_key or "").strip()
-        self.base_url = (base_url or "").rstrip("/")
-        self.model = (model or "").strip()
-        self.timeout = timeout
-        self._history: dict[str, list[dict[str, str]]] = defaultdict(list)
-        self._use_key = bool(self.api_key and self.base_url)
+        cfg = AIConfig.from_env(env if env is not None else os.environ)
+        self.cfg = replace(
+            cfg,
+            api_key=(api_key or cfg.api_key).strip(),
+            base_url=(base_url or cfg.base_url).strip().rstrip("/"),
+            model=(model or cfg.model).strip(),
+            timeout=timeout or cfg.timeout,
+        )
+        self.timeout = self.cfg.timeout
+        self.client = ChatClient(self.cfg, post=post)
+        self.memory = ChatMemory(max_messages=max(2, self.cfg.history), max_chars=4000)
+        self._use_key = self.cfg.enabled
+
+    # tương thích mã cũ
+    @property
+    def api_key(self) -> str:
+        return self.cfg.api_key
 
     def clear(self, user_id: str) -> None:
-        self._history.pop(str(user_id), None)
+        self.memory.reset(int(user_id))
 
     def _system(self) -> str:
-        return PERSONALITY + "\nThông tin game:\n" + GAME_GUIDE
+        return self.cfg.system_prompt or (PERSONALITY + "\nThông tin game:\n" + GAME_GUIDE)
+
+    def status(self) -> str:
+        """Tóm tắt cấu hình cho admin — KHÔNG bao giờ in key."""
+        return (
+            f"nhà cung cấp: `{self.cfg.provider or '?'}` · model: `{self.cfg.model}`\n"
+            f"endpoint: `{self.cfg.base_url}`\n"
+            f"key: {'✅ đã đặt' if self.cfg.api_key else '❌ chưa đặt (đang dùng AI miễn phí không key, kém ổn định)'}"
+        )
+
+    async def diagnose(self) -> str:
+        """Gọi thử một câu để admin biết key/model có chạy không."""
+        if not self._use_key:
+            return "❌ Chưa đặt `AI_API_KEY` — bot chỉ dùng AI miễn phí không key (không ổn định)."
+        try:
+            text = await self.client.complete([{"role": "user", "content": "Trả lời đúng một chữ: OK"}])
+            return f"✅ AI hoạt động. Phản hồi thử: {text[:60]}"
+        except AIError as exc:
+            return f"❌ {exc.user_message}"
 
     async def chat(self, user_id: str, message: str) -> str:
         message = (message or "").strip()
         if not message:
             return "Nói gì đó đi đạo hữu."
-        if len(message) > 400:
-            message = message[:400]
+        message = message[: self.cfg.max_input_chars]
 
-        # Game questions always answered locally — không phụ thuộc AI ngoài
+        # Câu hỏi lệnh game (rõ ràng) trả lời cục bộ — không tốn lượt AI
         local = _local_answer(message)
         if local:
             return local
 
-        uid = str(user_id)
-        history = self._history[uid]
-        history.append({"role": "user", "content": message})
-        if len(history) > MAX_HISTORY * 2:
-            self._history[uid] = history[-MAX_HISTORY * 2 :]
-
-        system = self._system()
+        uid = int(user_id)
+        messages = (
+            [{"role": "system", "content": self._system()}]
+            + self.memory.history(uid)
+            + [{"role": "user", "content": message}]
+        )
+        reply = ""
         if self._use_key:
-            reply = await self._chat_openai(system, self._history[uid])
-        else:
-            reply = await self._chat_free(system, self._history[uid])
-
+            try:
+                reply = await self.client.complete(messages)
+            except AIError as exc:
+                logger.warning("AI key path failed: %s", exc.user_message)
+                if exc.public:
+                    return exc.user_message
         if not reply:
-            # Không gọi được AI ngoài → vẫn trả lời nhẹ, không kẹt bế quan với câu game
-            return "Sư muội nghe đạo hữu rồi, nhưng ngoài chuyện game thì sư muội đang bế quan một chút."
+            reply = await self._chat_free(messages[0]["content"], messages[1:])
+        if not reply:
+            return BUSY
 
-        self._history[uid].append({"role": "assistant", "content": reply})
+        self.memory.add(uid, "user", message)
+        self.memory.add(uid, "assistant", reply)
         if _is_dunno(reply):
             return DUNNO
         return reply
 
     async def _chat_free(self, system: str, history: list[dict[str, str]]) -> str:
-        """Try a few free endpoints. Any failure falls through."""
+        """AI miễn phí không cần key (Pollinations). Mọi lỗi → trả '' để dùng câu dự phòng."""
+        import aiohttp  # import trễ: chỉ cần khi không có key
+
         prompt = history[-1]["content"]
-        # 1) classic GET
+        timeout = aiohttp.ClientTimeout(total=self.timeout)
+        try:
+            url = "https://text.pollinations.ai/openai/chat/completions"
+            payload = {"model": "openai", "messages": [{"role": "system", "content": system}] + history}
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.post(url, json=payload) as resp:
+                    if resp.status == 200:
+                        data = await resp.json(content_type=None)
+                        text = data["choices"][0]["message"]["content"].strip()
+                        if text:
+                            return text[:800]
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("free openai failed: %s", type(exc).__name__)
         try:
             full = f"{system}\n\nNgười chơi: {prompt}\nTrả lời ngắn:"
             url = "https://text.pollinations.ai/" + urllib.parse.quote(full[:800])
-            timeout = aiohttp.ClientTimeout(total=self.timeout)
             async with aiohttp.ClientSession(timeout=timeout) as session:
                 async with session.get(url) as resp:
                     if resp.status == 200:
                         text = (await resp.text()).strip()
                         if text and "error" not in text.lower()[:40] and len(text) > 5:
                             return text[:800]
-        except Exception as exc:
-            logger.warning("free GET failed: %s", exc)
-
-        # 2) openai-compatible classic
-        try:
-            url = "https://text.pollinations.ai/openai/chat/completions"
-            payload = {
-                "model": "openai",
-                "messages": [{"role": "system", "content": system}] + history,
-            }
-            timeout = aiohttp.ClientTimeout(total=self.timeout)
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.post(url, json=payload) as resp:
-                    if resp.status == 200:
-                        data = await resp.json()
-                        text = data["choices"][0]["message"]["content"].strip()
-                        if text:
-                            return text[:800]
-        except Exception as exc:
-            logger.warning("free openai failed: %s", exc)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("free GET failed: %s", type(exc).__name__)
         return ""
-
-    async def _chat_openai(self, system: str, history: list[dict[str, str]]) -> str:
-        messages = [{"role": "system", "content": system}] + history
-        url = f"{self.base_url}/chat/completions"
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-        }
-        payload: dict[str, Any] = {
-            "model": self.model or "llama-3.3-70b-versatile",
-            "messages": messages,
-            "temperature": 0.7,
-            "max_tokens": 180,
-        }
-        try:
-            timeout = aiohttp.ClientTimeout(total=self.timeout)
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.post(url, headers=headers, json=payload) as resp:
-                    if resp.status != 200:
-                        logger.warning("AI key error %s", resp.status)
-                        return ""
-                    data = await resp.json()
-                    return data["choices"][0]["message"]["content"].strip()
-        except Exception as exc:
-            logger.warning("OpenAI-compatible failed: %s", exc)
-            return ""

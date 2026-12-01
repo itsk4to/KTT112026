@@ -69,6 +69,8 @@ class Settings:
     ai_api_key: str = ""
     ai_base_url: str = "https://api.groq.com/openai/v1"
     ai_model: str = "llama-3.3-70b-versatile"
+    ai_provider: str = "groq"
+    ai_channel_ids: tuple[int, ...] = ()
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
@@ -77,6 +79,12 @@ class Settings:
         log_level = source.get("KTT_LOG_LEVEL", "INFO").strip().upper() or "INFO"
         if log_level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
             log_level = "INFO"
+        from ktt112026.ai.aiconfig import PRESETS
+
+        ai_provider = (source.get("AI_PROVIDER", "") or "groq").strip().lower()
+        preset_url, preset_model = PRESETS.get(ai_provider, PRESETS["groq"])
+        ai_base = (source.get("AI_BASE_URL", "") or "").strip().rstrip("/") or preset_url
+        ai_model = (source.get("AI_MODEL", "") or "").strip() or preset_model
         return cls(
             discord_token=source.get("DISCORD_TOKEN", "").strip(),
             command_prefix=prefix,
@@ -90,6 +98,8 @@ class Settings:
             database_path=_resolve_database_path(source),
             admin_ids=_parse_id_list(source.get("KTT_ADMIN_IDS", "")),
             ai_api_key=source.get("AI_API_KEY", "").strip(),
-            ai_base_url=source.get("AI_BASE_URL", "https://api.groq.com/openai/v1").strip() or "https://api.groq.com/openai/v1",
-            ai_model=source.get("AI_MODEL", "llama-3.3-70b-versatile").strip() or "llama-3.3-70b-versatile",
+            ai_base_url=ai_base,
+            ai_model=ai_model,
+            ai_provider=ai_provider,
+            ai_channel_ids=_parse_id_list(source.get("AI_CHANNEL_IDS", "")),
         )

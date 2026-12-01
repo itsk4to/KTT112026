@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.3 — Sửa & nâng cấp AI chat
+- **Sửa lỗi nặng:** trước đây câu thường bị trả bằng hướng dẫn lệnh (VD "game này hay quá" → hướng dẫn `.me`, "tuyệt vời" → hướng dẫn tu luyện) do so khớp chuỗi con. Nay so khớp theo từ nguyên vẹn, từ khoá đa nghĩa chỉ khớp khi câu ngắn hoặc đang hỏi cách làm.
+- Client AI mới (OpenAI-compatible): báo lỗi đúng (key sai / model sai / hết lượt / quá thời gian), không để lộ key; hỗ trợ `AI_PROVIDER` = groq | gemini | openrouter.
+- Trò chuyện: `@bot`, trả lời tin nhắn của bot, kênh AI riêng (`AI_CHANNEL_IDS`), `.ai`; cooldown + giới hạn ngày; chặn ping `@everyone`; chia tin dài.
+- `.aitest` (admin): kiểm tra cấu hình + gọi thử.
+- Persona vẫn giữ vai nhưng thành thật khi được hỏi nghiêm túc có phải AI không.
+- Chi tiết: `docs/AI_CHAT.md`.
+
 ## 1.9.2 — Mẫu ĐƠN HÀNG mới
 - Mẫu thông báo đơn hàng theo mẫu mới (emoji_67 tiêu đề, emoji_74 trạng thái, bỏ dòng thời gian).
 - Tự thêm emoji của sản phẩm (két, kèn/tên lửa, rank, xu) vào dòng **Sản Phẩm** nếu có; sản phẩm không có emoji thì chỉ ghi tên. Emoji lấy từ `CATEGORIES` trong `shop_delta/catalog.py`.
