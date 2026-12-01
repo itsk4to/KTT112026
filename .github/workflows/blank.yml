@@ -7,7 +7,7 @@ on:
         description: "Tên ZIP update trong repo File-Update"
         required: true
         type: string
-        default: "KTT112026_V2.0.0.zip"
+        default: "KTT112026_V2.0.2.zip"
 
 permissions:
   contents: write
