@@ -18,10 +18,9 @@ from .models import QueueItem, TTSClip, Track
 
 logger = logging.getLogger(__name__)
 
-STREAM_BEFORE_OPTIONS = "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5 -nostdin"
+STREAM_BEFORE_OPTIONS = "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5"
 STREAM_OPTIONS = "-vn"
-FILE_OPTIONS = "-vn -nostdin"
-PCM_OPTIONS = "-vn -ac 2 -ar 48000 -f s16le"
+FILE_OPTIONS = "-vn"
 
 
 def make_audio_source(item: QueueItem, executable: str) -> Any:
@@ -39,16 +38,8 @@ def make_audio_source(item: QueueItem, executable: str) -> Any:
                 item.file_path, executable=executable, options=PCM_OPTIONS
             )
 
-    # Prefer PCM — more reliable when Opus/libopus is missing on the host.
+    # Opus is what Discord expects. Do NOT pass -f s16le (that silences PCM).
     try:
-        return discord.FFmpegPCMAudio(
-            item.stream_url,
-            executable=executable,
-            before_options=STREAM_BEFORE_OPTIONS,
-            options=PCM_OPTIONS,
-        )
-    except Exception as pcm_error:
-        logger.warning("PCM source failed; trying Opus: %s", pcm_error)
         return discord.FFmpegOpusAudio(
             item.stream_url,
             executable=executable,
@@ -56,6 +47,15 @@ def make_audio_source(item: QueueItem, executable: str) -> Any:
             options=STREAM_OPTIONS,
             bitrate=128,
         )
+    except Exception as opus_error:
+        logger.warning("Opus source failed; falling back to plain PCM: %s", opus_error)
+        source = discord.FFmpegPCMAudio(
+            item.stream_url,
+            executable=executable,
+            before_options=STREAM_BEFORE_OPTIONS,
+            options="-vn",
+        )
+        return discord.PCMVolumeTransformer(source, volume=1.0)
 
 
 class GuildMusicPlayer:
